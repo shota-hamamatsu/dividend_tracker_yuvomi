@@ -83,4 +83,10 @@ New modules are added disabled and become active once an admin approves them.
 
 ### Upgrading
 
-Update the sidecar and the module together. Back up `records.json` first: data from older versions is migrated automatically when the sidecar starts, and once it is saved in the new format, older versions cannot read it.
+With the folder layout of `deploy/docker-compose.example.yml`, run this in the folder with `docker-compose.yml`. It backs up `records.json`, pulls the latest `main`, copies the module and restarts the sidecar.
+
+```bash
+sudo sh dividend_tracker_yuvomi/deploy/update.sh
+```
+
+To upgrade by hand, update the sidecar and the module together. Back up `records.json` first: data from older versions is migrated automatically when the sidecar starts, and once it is saved in the new format, older versions cannot read it.
