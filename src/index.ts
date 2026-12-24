@@ -9,6 +9,7 @@ import {
     type Payment,
     type RecordInput,
     type SortKey,
+    type StockTotal,
     type YearlyTotal,
     CURRENCIES,
     MAX_PAYMENTS,
@@ -20,6 +21,7 @@ import {
     filterByOwner,
     isValidRecord,
     isValidYearlyTotal,
+    monthlyStocks,
     monthlyTotals,
     nextSort,
     parseYear,
@@ -35,6 +37,7 @@ const ENDPOINT = '/api/extensions/dividend-tracker/records';
 const YEARLY_ENDPOINT = '/api/extensions/dividend-tracker/yearly-totals';
 const KEY_PREFIX = 'extensions.dividend-tracker.';
 const OWNER_COLORS = 8; // --dt-owner-1 to 8 in style.css
+const TOOLTIP_MARGIN = 4; // px kept between the tooltip and the top of the screen
 const LIST_VISIBLE_ROWS = 10; // the list scrolls above this (height in style.css)
 
 /** Columns of the holdings list after the delete column. */
@@ -157,6 +160,14 @@ interface Bar extends Breakdown {
     name: string; // for screen readers ('June' / '2026')
     key: 'month' | 'year'; // value goes into the segment's data-<key>
     value: string;
+    stocksOf?: (ownerId: number) => StockTotal[]; // breakdown for the tooltip, when known
+}
+
+/** What a chart segment's tooltip shows (already formatted). */
+interface Tooltip {
+    name: string;
+    amount: string;
+    stocks: { name: string; amount: string }[];
 }
 
 interface Me {
@@ -286,6 +297,8 @@ export async function render(
     let editing: DividendRecord | null = null;
     let fmt = makeFormat();
     let loaded = false;
+    /** Tooltip contents of each chart segment. */
+    const tooltips = new WeakMap<Element, Tooltip>();
 
     const memberName = (id: number): string => members.get(id) ?? tr('common.unknown_user');
     /** Holder colour slot: 1 to OWNER_COLORS by family-list order, otherwise OWNER_COLORS + 1 (other). */
@@ -467,7 +480,7 @@ export async function render(
         const chart = el('ol', 'dt-chart');
         chart.setAttribute('aria-label', chartLabel);
         const sumByOwner = new Map<number, number>();
-        for (const { label, name, key, value, total, owners } of bars) {
+        for (const { label, name, key, value, total, owners, stocksOf } of bars) {
             const sorted = [...owners].sort(byColor);
             const item = el('li', 'dt-chart__month');
             const breakdown = fmt.join(sorted.map((o) => ownerAmount(o.ownerId, o.total)));
@@ -484,7 +497,14 @@ export async function render(
             for (const o of sorted) {
                 const segment = el('div', `dt-chart__segment ${colorClass(o.ownerId)}`);
                 segment.style.flexGrow = String(o.total);
-                segment.dataset['tooltip'] = `${memberName(o.ownerId)}\n${money(o.total)}`;
+                tooltips.set(segment, {
+                    name: memberName(o.ownerId),
+                    amount: money(o.total),
+                    stocks: (stocksOf?.(o.ownerId) ?? []).map((s) => ({
+                        name: s.name || s.ticker,
+                        amount: money(s.total),
+                    })),
+                });
                 segment.dataset[key] = value;
                 bar.appendChild(segment);
                 sumByOwner.set(o.ownerId, (sumByOwner.get(o.ownerId) ?? 0) + o.total);
@@ -542,6 +562,7 @@ export async function render(
             name: fmt.monthLong(m.month),
             key: 'month' as const,
             value: String(m.month),
+            stocksOf: (ownerId: number) => monthlyStocks(visible, chartCurrency, m.month, ownerId),
         }));
         section.appendChild(buildBars(bars, tr('chart.monthly'), chartCurrency));
         return section;
@@ -557,6 +578,8 @@ export async function render(
             name: fmt.yearName(b.year),
             key: 'year' as const,
             value: String(b.year),
+            stocksOf: (ownerId: number) =>
+                b.owners.find((o) => o.ownerId === ownerId)?.stocks ?? [],
         }));
         if (bars.every((b) => b.total === 0)) {
             section.appendChild(el('p', undefined, tr('chart.no_years')));
@@ -1010,12 +1033,22 @@ export async function render(
     const showTooltip = (segment: HTMLElement): void => {
         const wrap = segment.closest('.dt-chart-wrap');
         const tip = wrap?.querySelector<HTMLElement>('.dt-tooltip');
-        if (!(wrap instanceof HTMLElement) || !tip) return;
-        const [name = '', amount = ''] = (segment.dataset['tooltip'] ?? '').split('\n');
+        const content = tooltips.get(segment);
+        if (!(wrap instanceof HTMLElement) || !tip || !content) return;
         tip.replaceChildren(
-            el('span', 'dt-tooltip__name', name),
-            el('span', 'dt-tooltip__amount', amount),
+            el('span', 'dt-tooltip__name', content.name),
+            el('span', 'dt-tooltip__amount', content.amount),
         );
+        if (content.stocks.length > 0) {
+            const stocks = el('div', 'dt-tooltip__stocks');
+            for (const { name, amount } of content.stocks) {
+                stocks.append(
+                    el('span', 'dt-tooltip__stock', name),
+                    el('span', 'dt-tooltip__stock-amount', amount),
+                );
+            }
+            tip.appendChild(stocks);
+        }
         tip.hidden = false;
         const area = wrap.getBoundingClientRect();
         const rect = segment.getBoundingClientRect();
@@ -1023,6 +1056,9 @@ export async function render(
         const center = rect.left + rect.width / 2 - area.left;
         tip.style.left = `${Math.min(Math.max(center, half), Math.max(half, area.width - half))}px`;
         tip.style.top = `${rect.top - area.top}px`;
+        // A long breakdown can stick out above the screen, so move it down
+        const overflow = TOOLTIP_MARGIN - tip.getBoundingClientRect().top;
+        if (overflow > 0) tip.style.top = `${rect.top - area.top + overflow}px`;
     };
 
     container.addEventListener(

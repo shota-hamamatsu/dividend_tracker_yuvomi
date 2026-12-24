@@ -47,9 +47,17 @@ export interface RecordInput {
     payments: PaymentInput[];
 }
 
+export interface StockTotal {
+    ticker: string;
+    name: string; // may be empty
+    total: number; // in the amount unit, 1 or more
+}
+
 export interface OwnerTotal {
     ownerId: number;
     total: number; // in the amount unit, 1 or more
+    // Only in registered yearly totals. Missing in years registered before this was stored
+    stocks?: StockTotal[];
 }
 
 /** A total and its breakdown by holder (owners ascending by ownerId, holders with 0 omitted). */
@@ -380,13 +388,46 @@ export function annualTotals(records: DividendRecord[]): CurrencyBreakdown[] {
     return result;
 }
 
+/** One holder's amounts by ticker, largest first (ties by ticker). Tickers with 0 are omitted. */
+function sumByTicker(
+    records: DividendRecord[],
+    currency: Currency,
+    ownerId: number,
+    amountOf: (record: DividendRecord) => number,
+): StockTotal[] {
+    const byTicker = new Map<string, StockTotal>();
+    for (const record of records) {
+        if (record.currency !== currency || record.ownerId !== ownerId) continue;
+        const total = amountOf(record);
+        if (total === 0) continue;
+        const { ticker, name } = record;
+        const stock = byTicker.get(ticker);
+        byTicker.set(ticker, {
+            ticker,
+            name: stock?.name || name,
+            total: (stock?.total ?? 0) + total,
+        });
+    }
+    return [...byTicker.values()].sort(
+        (a, b) => b.total - a.total || (a.ticker < b.ticker ? -1 : 1),
+    );
+}
+
+/** The current records as the total of a year, with a breakdown by holder and stock. */
 export function buildYearlyTotal(
     records: DividendRecord[],
     year: number,
     registeredBy: number,
     registeredAt: string,
 ): YearlyTotal {
-    return { year, totals: annualTotals(records), registeredBy, registeredAt };
+    const totals = annualTotals(records).map((c) => ({
+        ...c,
+        owners: c.owners.map((o) => ({
+            ...o,
+            stocks: sumByTicker(records, c.currency, o.ownerId, recordTotal),
+        })),
+    }));
+    return { year, totals, registeredBy, registeredAt };
 }
 
 function isValidYear(value: unknown): value is number {
@@ -396,6 +437,23 @@ function isValidYear(value: unknown): value is number {
         value >= MIN_YEAR &&
         value <= MAX_YEAR
     );
+}
+
+/** True when tickers are non-empty and unique, each total is 1 or more, and total is their sum. */
+function isValidStocks(stocks: unknown, total: number): boolean {
+    if (!Array.isArray(stocks)) return false;
+    let sum = 0;
+    const tickers = new Set<string>();
+    for (const item of stocks as unknown[]) {
+        if (typeof item !== 'object' || item === null) return false;
+        const s = item as Record<string, unknown>;
+        if (typeof s['ticker'] !== 'string' || s['ticker'] === '') return false;
+        if (tickers.has(s['ticker'])) return false;
+        if (typeof s['name'] !== 'string' || !isPositiveInt(s['total'])) return false;
+        tickers.add(s['ticker']);
+        sum += s['total'];
+    }
+    return total === sum;
 }
 
 /** True when owners are strictly ascending by ownerId, each total is 1 or more, and total is their sum. */
@@ -408,6 +466,7 @@ function isValidBreakdown(owners: unknown, total: unknown): boolean {
         const o = item as Record<string, unknown>;
         if (!isPositiveInt(o['ownerId']) || !isPositiveInt(o['total'])) return false;
         if (o['ownerId'] <= previous) return false;
+        if (o['stocks'] !== undefined && !isValidStocks(o['stocks'], o['total'])) return false;
         previous = o['ownerId'];
         sum += o['total'];
     }
@@ -482,6 +541,20 @@ export function monthlyTotals(records: DividendRecord[], currency: Currency): Mo
         }
     }
     return byOwner.map((owners, i) => ({ month: i + 1, ...toBreakdown(owners) }));
+}
+
+/** One holder's dividends in a month (1 to 12) by ticker (see sumByTicker). */
+export function monthlyStocks(
+    records: DividendRecord[],
+    currency: Currency,
+    month: number,
+    ownerId: number,
+): StockTotal[] {
+    return sumByTicker(records, currency, ownerId, (record) =>
+        record.payments
+            .filter((p) => Number(p.payDate.substring(0, 2)) === month)
+            .reduce((sum, p) => sum + p.amount, 0),
+    );
 }
 
 export interface YearlyBar extends Breakdown {

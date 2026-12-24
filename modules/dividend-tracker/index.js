@@ -145,8 +145,41 @@ function annualTotals(records) {
 	}
 	return result;
 }
+/** One holder's amounts by ticker, largest first (ties by ticker). Tickers with 0 are omitted. */
+function sumByTicker(records, currency, ownerId, amountOf) {
+	const byTicker = /* @__PURE__ */ new Map();
+	for (const record of records) {
+		if (record.currency !== currency || record.ownerId !== ownerId) continue;
+		const total = amountOf(record);
+		if (total === 0) continue;
+		const { ticker, name } = record;
+		const stock = byTicker.get(ticker);
+		byTicker.set(ticker, {
+			ticker,
+			name: stock?.name || name,
+			total: (stock?.total ?? 0) + total
+		});
+	}
+	return [...byTicker.values()].sort((a, b) => b.total - a.total || (a.ticker < b.ticker ? -1 : 1));
+}
 function isValidYear(value) {
 	return typeof value === "number" && Number.isInteger(value) && value >= 2e3 && value <= 2100;
+}
+/** True when tickers are non-empty and unique, each total is 1 or more, and total is their sum. */
+function isValidStocks(stocks, total) {
+	if (!Array.isArray(stocks)) return false;
+	let sum = 0;
+	const tickers = /* @__PURE__ */ new Set();
+	for (const item of stocks) {
+		if (typeof item !== "object" || item === null) return false;
+		const s = item;
+		if (typeof s["ticker"] !== "string" || s["ticker"] === "") return false;
+		if (tickers.has(s["ticker"])) return false;
+		if (typeof s["name"] !== "string" || !isPositiveInt(s["total"])) return false;
+		tickers.add(s["ticker"]);
+		sum += s["total"];
+	}
+	return total === sum;
 }
 /** True when owners are strictly ascending by ownerId, each total is 1 or more, and total is their sum. */
 function isValidBreakdown(owners, total) {
@@ -158,6 +191,7 @@ function isValidBreakdown(owners, total) {
 		const o = item;
 		if (!isPositiveInt(o["ownerId"]) || !isPositiveInt(o["total"])) return false;
 		if (o["ownerId"] <= previous) return false;
+		if (o["stocks"] !== void 0 && !isValidStocks(o["stocks"], o["total"])) return false;
 		previous = o["ownerId"];
 		sum += o["total"];
 	}
@@ -204,6 +238,10 @@ function monthlyTotals(records, currency) {
 		month: i + 1,
 		...toBreakdown(owners)
 	}));
+}
+/** One holder's dividends in a month (1 to 12) by ticker (see sumByTicker). */
+function monthlyStocks(records, currency, month, ownerId) {
+	return sumByTicker(records, currency, ownerId, (record) => record.payments.filter((p) => Number(p.payDate.substring(0, 2)) === month).reduce((sum, p) => sum + p.amount, 0));
 }
 /**
 * For the yearly chart: CHART_YEARS years up to endYear, ascending. Years or currencies not registered are 0.
@@ -301,6 +339,7 @@ var ENDPOINT = "/api/extensions/dividend-tracker/records";
 var YEARLY_ENDPOINT = "/api/extensions/dividend-tracker/yearly-totals";
 var KEY_PREFIX = "extensions.dividend-tracker.";
 var OWNER_COLORS = 8;
+var TOOLTIP_MARGIN = 4;
 var LIST_VISIBLE_ROWS = 10;
 /** Columns of the holdings list after the delete column. */
 var LIST_COLUMNS = [
@@ -509,6 +548,8 @@ async function render(container, context) {
 	let editing = null;
 	let fmt = makeFormat();
 	let loaded = false;
+	/** Tooltip contents of each chart segment. */
+	const tooltips = /* @__PURE__ */ new WeakMap();
 	const memberName = (id) => members.get(id) ?? tr("common.unknown_user");
 	/** Holder colour slot: 1 to OWNER_COLORS by family-list order, otherwise OWNER_COLORS + 1 (other). */
 	const colorSlot = (ownerId) => {
@@ -650,7 +691,7 @@ async function render(container, context) {
 		const chart = el("ol", "dt-chart");
 		chart.setAttribute("aria-label", chartLabel);
 		const sumByOwner = /* @__PURE__ */ new Map();
-		for (const { label, name, key, value, total, owners } of bars) {
+		for (const { label, name, key, value, total, owners, stocksOf } of bars) {
 			const sorted = [...owners].sort(byColor);
 			const item = el("li", "dt-chart__month");
 			const breakdown = fmt.join(sorted.map((o) => ownerAmount(o.ownerId, o.total)));
@@ -668,7 +709,14 @@ async function render(container, context) {
 			for (const o of sorted) {
 				const segment = el("div", `dt-chart__segment ${colorClass(o.ownerId)}`);
 				segment.style.flexGrow = String(o.total);
-				segment.dataset["tooltip"] = `${memberName(o.ownerId)}\n${money(o.total)}`;
+				tooltips.set(segment, {
+					name: memberName(o.ownerId),
+					amount: money(o.total),
+					stocks: (stocksOf?.(o.ownerId) ?? []).map((s) => ({
+						name: s.name || s.ticker,
+						amount: money(s.total)
+					}))
+				});
 				segment.dataset[key] = value;
 				bar.appendChild(segment);
 				sumByOwner.set(o.ownerId, (sumByOwner.get(o.ownerId) ?? 0) + o.total);
@@ -713,7 +761,8 @@ async function render(container, context) {
 			label: fmt.monthShort(m.month),
 			name: fmt.monthLong(m.month),
 			key: "month",
-			value: String(m.month)
+			value: String(m.month),
+			stocksOf: (ownerId) => monthlyStocks(visible, chartCurrency, m.month, ownerId)
 		}));
 		section.appendChild(buildBars(bars, tr("chart.monthly"), chartCurrency));
 		return section;
@@ -727,7 +776,8 @@ async function render(container, context) {
 			label: fmt.yearLabel(b.year),
 			name: fmt.yearName(b.year),
 			key: "year",
-			value: String(b.year)
+			value: String(b.year),
+			stocksOf: (ownerId) => b.owners.find((o) => o.ownerId === ownerId)?.stocks ?? []
 		}));
 		if (bars.every((b) => b.total === 0)) {
 			section.appendChild(el("p", void 0, tr("chart.no_years")));
@@ -1046,9 +1096,14 @@ async function render(container, context) {
 	const showTooltip = (segment) => {
 		const wrap = segment.closest(".dt-chart-wrap");
 		const tip = wrap?.querySelector(".dt-tooltip");
-		if (!(wrap instanceof HTMLElement) || !tip) return;
-		const [name = "", amount = ""] = (segment.dataset["tooltip"] ?? "").split("\n");
-		tip.replaceChildren(el("span", "dt-tooltip__name", name), el("span", "dt-tooltip__amount", amount));
+		const content = tooltips.get(segment);
+		if (!(wrap instanceof HTMLElement) || !tip || !content) return;
+		tip.replaceChildren(el("span", "dt-tooltip__name", content.name), el("span", "dt-tooltip__amount", content.amount));
+		if (content.stocks.length > 0) {
+			const stocks = el("div", "dt-tooltip__stocks");
+			for (const { name, amount } of content.stocks) stocks.append(el("span", "dt-tooltip__stock", name), el("span", "dt-tooltip__stock-amount", amount));
+			tip.appendChild(stocks);
+		}
 		tip.hidden = false;
 		const area = wrap.getBoundingClientRect();
 		const rect = segment.getBoundingClientRect();
@@ -1056,6 +1111,8 @@ async function render(container, context) {
 		const center = rect.left + rect.width / 2 - area.left;
 		tip.style.left = `${Math.min(Math.max(center, half), Math.max(half, area.width - half))}px`;
 		tip.style.top = `${rect.top - area.top}px`;
+		const overflow = TOOLTIP_MARGIN - tip.getBoundingClientRect().top;
+		if (overflow > 0) tip.style.top = `${rect.top - area.top + overflow}px`;
 	};
 	container.addEventListener("pointerover", (e) => {
 		if (!(e.target instanceof Element)) return;

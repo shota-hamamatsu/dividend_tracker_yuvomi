@@ -392,13 +392,14 @@ test('PUT /yearly-totals/<year> registers the total computed from stored records
     assert.equal(res.status, 200);
     const { data } = (await res.json()) as { data: YearlyTotal };
     assert.equal(data.year, 2026);
+    const stocks = [{ ticker: '7203', name: 'Toyota', total: 4500 }];
     assert.deepEqual(data.totals, [
         {
             currency: 'JPY',
             total: 9000,
             owners: [
-                { ownerId: 1, total: 4500 },
-                { ownerId: 2, total: 4500 },
+                { ownerId: 1, total: 4500, stocks },
+                { ownerId: 2, total: 4500, stocks },
             ],
         },
     ]);

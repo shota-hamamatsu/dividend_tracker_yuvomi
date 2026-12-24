@@ -14,7 +14,7 @@ See the [latest release](https://github.com/shota-hamamatsu/dividend_tracker_yuv
 - **10 currencies** — JPY, USD, EUR, GBP, AUD, CAD, CHF, HKD, CNY and SGD. There is no currency conversion: totals and charts are shown per currency.
 - **Current total** — one year of dividends from the current records, per currency.
 - **Yearly totals** — choose a year and register the current total for everyone as that year's total. A registered year is replaced only after confirmation.
-- **Charts** — dividends by month, and registered totals for the last 12 years. Bars are stacked by holder, with tooltips and a legend. With two or more currencies, a currency picker switches both charts.
+- **Charts** — dividends by month, and registered totals for the last 12 years. Bars are stacked by holder, with tooltips and a legend. Tooltips also list each stock and its dividend (for a year, only if it was registered with a version that stores this). With two or more currencies, a currency picker switches both charts.
 - **Holder filter** — show the list, total and charts for one family member.
 - **Permissions** — members can add and edit only their own records. Admins can edit everyone's. Under yuvomi's Roles & permissions, "read" gives view-only access and "none" hides the module.
 - **27 languages** — follows yuvomi's display language, including dates, numbers and amounts. Arabic and Persian are shown right to left. Translations other than Japanese and English are machine-translation quality; please report mistakes in an issue.

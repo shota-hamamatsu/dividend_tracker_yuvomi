@@ -4,6 +4,7 @@
 前提: `docs/specs/dividend-tracker-logic.md` v0.4、`docs/specs/dividend-tracker-ui.md` v0.7。
 
 v0.4（通貨の切り替え）の変更は `docs/specs/dividend-tracker-currency.md` に書く。
+ツールチップに出す銘柄の内訳は `docs/specs/dividend-tracker-chart-stocks.md` に書く（`data-tooltip` は廃止）。
 
 v0.3 の変更点:
 - 受取日が月日だけになったので、月別配当額は年を選ばない（記録の 1 年分を月ごとに出す）。年の選択 `select[name=chartYear]` と状態 `chartYear` を廃止する。

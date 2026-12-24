@@ -71,6 +71,27 @@ test('file store persists, reloads and drops invalid rows', () =>
         assert.deepEqual(reopened.list(), [record]);
         assert.deepEqual(reopened.listYearlyTotals(), [total2025, { ...total2025, year: 2026 }]);
 
+        // A stock breakdown is kept in the file, next to years without one
+        const withStocks: YearlyTotal = {
+            ...total2025,
+            year: 2026,
+            totals: [
+                {
+                    currency: 'JPY',
+                    total: 4500,
+                    owners: [
+                        {
+                            ownerId: 1,
+                            total: 4500,
+                            stocks: [{ ticker: '7203', name: 'Toyota', total: 4500 }],
+                        },
+                    ],
+                },
+            ],
+        };
+        await reopened.putYearlyTotal(withStocks);
+        assert.deepEqual((await openFileStore(dir)).listYearlyTotals(), [total2025, withStocks]);
+
         const saved = JSON.parse(await readFile(file, 'utf8'));
         assert.equal(saved.version, 4);
         saved.records.push({

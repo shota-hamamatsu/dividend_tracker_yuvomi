@@ -23,6 +23,7 @@ import {
     migrateV3Record,
     migrateV4Record,
     migrateV4YearlyTotal,
+    monthlyStocks,
     monthlyTotals,
     nextSort,
     parsePerShare,
@@ -392,7 +393,13 @@ test('recordTotal and annualTotals sum one year of payments per owner', () => {
         }),
         rec({ id: 'b', ownerId: 1, shares: 50, payments: [pay('06-30', 1000, 500)] }),
         // Records of the same holder are added together
-        rec({ id: 'c', ownerId: 2, payments: [pay('12-01', 1000, 1000)] }),
+        rec({
+            id: 'c',
+            ownerId: 2,
+            ticker: '9432',
+            name: 'NTT',
+            payments: [pay('12-01', 1000, 1000)],
+        }),
         // Holders with 0 yen are left out of the breakdown
         rec({ id: 'd', ownerId: 3, payments: [pay('01-01', 0, 0)] }),
         // Split by currency (in currency order even when USD comes first)
@@ -400,6 +407,7 @@ test('recordTotal and annualTotals sum one year of payments per owner', () => {
             id: 'e',
             ownerId: 1,
             currency: 'USD',
+            ticker: 'AAPL',
             shares: 50,
             payments: [pay('02-13', 2600, 1300)],
         }),
@@ -423,7 +431,35 @@ test('recordTotal and annualTotals sum one year of payments per owner', () => {
     assert.deepEqual(annualTotals([]), []);
     assert.deepEqual(buildYearlyTotal(list, 2026, 5, '2026-11-19T00:00:00.000Z'), {
         year: 2026,
-        totals: expected,
+        // The registered total also has each holder's stocks (whole year, largest first)
+        totals: [
+            {
+                currency: 'JPY',
+                total: 4000,
+                owners: [
+                    { ownerId: 1, total: 500, stocks: [{ ticker: '7203', name: '', total: 500 }] },
+                    {
+                        ownerId: 2,
+                        total: 3500,
+                        stocks: [
+                            { ticker: '7203', name: '', total: 2500 },
+                            { ticker: '9432', name: 'NTT', total: 1000 },
+                        ],
+                    },
+                ],
+            },
+            {
+                currency: 'USD',
+                total: 1300,
+                owners: [
+                    {
+                        ownerId: 1,
+                        total: 1300,
+                        stocks: [{ ticker: 'AAPL', name: '', total: 1300 }],
+                    },
+                ],
+            },
+        ],
         registeredBy: 5,
         registeredAt: '2026-11-19T00:00:00.000Z',
     });
@@ -487,6 +523,31 @@ test('isValidYearlyTotal', () => {
         false,
     );
     assert.equal(isValidYearlyTotal(null), false);
+});
+
+test('isValidYearlyTotal checks the stock breakdown when there is one', () => {
+    const a = { ticker: 'A', name: '', total: 600 };
+    const b = { ticker: 'B', name: 'Beta', total: 400 };
+    const withStocks = (stocks: unknown): unknown => ({
+        ...yt({}),
+        totals: [{ currency: 'JPY', total: 1000, owners: [{ ownerId: 1, total: 1000, stocks }] }],
+    });
+    assert.equal(isValidYearlyTotal(withStocks(undefined)), true);
+    assert.equal(isValidYearlyTotal(withStocks([a, b])), true);
+    for (const bad of [
+        null,
+        {},
+        [],
+        [null],
+        [a], // wrong sum
+        [a, { ...b, ticker: 'A' }],
+        [a, { ...b, ticker: '' }],
+        [a, { ...b, name: 1 }],
+        [a, b, { ticker: 'C', name: '', total: 0 }],
+        [a, { ...b, total: '400' }],
+    ]) {
+        assert.equal(isValidYearlyTotal(withStocks(bad)), false, JSON.stringify(bad));
+    }
 });
 
 test('migrateV4YearlyTotal converts the yen total', () => {
@@ -706,6 +767,41 @@ test('monthlyTotals counts only the given currency', () => {
     );
 });
 
+test('monthlyStocks splits one holder and month by ticker, largest first', () => {
+    const list = [
+        rec({ id: 'a', ticker: 'B', payments: [pay('06-02', 1000, 500), pay('07-01')] }),
+        rec({ id: 'b', ticker: 'A', name: 'Alpha', payments: [pay('06-30', 1000, 500)] }),
+        // Same ticker: added together, using the first non-empty name
+        rec({ id: 'c', ticker: 'C', payments: [pay('06-01', 1000, 400)] }),
+        rec({
+            id: 'd',
+            ticker: 'C',
+            name: 'Gamma',
+            payments: [pay('06-10', 1000, 300), pay('06-20', 1000, 200)],
+        }),
+        rec({ id: 'e', ticker: 'C', name: 'Other', payments: [pay('06-15', 1000, 1)] }),
+        // Left out: 0 yen, another holder, another currency
+        rec({ id: 'f', ticker: 'Z', payments: [pay('06-15', 0, 0)] }),
+        rec({ id: 'g', ticker: 'D', ownerId: 2, payments: [pay('06-15')] }),
+        rec({ id: 'h', ticker: 'E', currency: 'USD', payments: [pay('06-15', 2600, 1300)] }),
+    ];
+    const snapshot = JSON.stringify(list);
+    const stocks = monthlyStocks(list, 'JPY', 6, 1);
+    assert.deepEqual(stocks, [
+        { ticker: 'C', name: 'Gamma', total: 901 },
+        { ticker: 'A', name: 'Alpha', total: 500 },
+        { ticker: 'B', name: '', total: 500 },
+    ]);
+    assert.equal(
+        stocks.reduce((sum, s) => sum + s.total, 0),
+        monthlyTotals(list, 'JPY')[5]?.owners.find((o) => o.ownerId === 1)?.total,
+    );
+    assert.deepEqual(monthlyStocks(list, 'USD', 6, 1), [{ ticker: 'E', name: '', total: 1300 }]);
+    assert.deepEqual(monthlyStocks(list, 'JPY', 1, 1), []);
+    assert.deepEqual(monthlyStocks([], 'JPY', 6, 1), []);
+    assert.equal(JSON.stringify(list), snapshot);
+});
+
 test('yearlyChart returns CHART_YEARS years ending at endYear, filtered by owner', () => {
     const usd = { currency: 'USD' as const, total: 700, owners: [{ ownerId: 2, total: 700 }] };
     const totals = [
@@ -732,6 +828,12 @@ test('yearlyChart returns CHART_YEARS years ending at endYear, filtered by owner
         { ownerId: 2, total: 2000 },
     ]);
     assert.deepEqual(all[0]?.owners, []);
+
+    // The stock breakdown is passed through
+    const registered = buildYearlyTotal([rec({})], 2026, 1, 'x');
+    assert.deepEqual(yearlyChart([registered], 2026, 1, 'JPY')[11]?.owners, [
+        { ownerId: 1, total: 1000, stocks: [{ ticker: '7203', name: '', total: 1000 }] },
+    ]);
 
     const owner2 = yearlyChart(totals, 2026, 2, 'JPY');
     assert.deepEqual(

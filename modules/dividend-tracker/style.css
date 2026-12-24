@@ -470,6 +470,9 @@
   z-index: 1;
   display: grid;
   gap: 2px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
   padding: var(--space-1, 0.25rem) var(--space-2, 0.5rem);
   border-radius: 0.375rem;
   background: var(--color-text-primary, #1a1a1a);
@@ -488,6 +491,25 @@
 .dt-tooltip__amount {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
+}
+
+.dt-tooltip__stocks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-3, 0.75rem);
+  margin-top: 2px;
+  padding-top: var(--space-1, 0.25rem);
+  border-top: 1px solid color-mix(in srgb, currentcolor 30%, transparent);
+}
+
+.dt-tooltip__stock {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dt-tooltip__stock-amount {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 
 .dt-legend {
