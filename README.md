@@ -31,7 +31,7 @@ yuvomi modules run only in the browser, so the data is stored by a separate serv
 | `server/` | The sidecar (Node.js, no npm dependencies), served at `/api/extensions/dividend-tracker/` |
 | `modules/dividend-tracker/` | The module yuvomi installs (`module.json`, `style.css`, `locales/`, built `index.js`) |
 | `dev/` | A preview page with a mocked yuvomi and sidecar |
-| `deploy/` | Docker Compose and Caddy examples |
+| `deploy/` | Docker Compose and Caddy examples, and the update script |
 | `docs/specs/` | Implementation specs |
 
 `modules/dividend-tracker/index.js` is build output, but it is **committed** because installing from a GitHub URL does not run a build. Run `npm run build` after changing the source.
@@ -83,10 +83,28 @@ New modules are added disabled and become active once an admin approves them.
 
 ### Upgrading
 
-With the folder layout of `deploy/docker-compose.example.yml`, run this in the folder with `docker-compose.yml`. It backs up `records.json`, pulls the latest `main`, copies the module and restarts the sidecar.
+With the folder layout of `deploy/docker-compose.example.yml`, run this in the folder with `docker-compose.yml`:
 
 ```bash
 sudo sh dividend_tracker_yuvomi/deploy/update.sh
 ```
 
-To upgrade by hand, update the sidecar and the module together. Back up `records.json` first: data from older versions is migrated automatically when the sidecar starts, and once it is saved in the new format, older versions cannot read it.
+It does the following, and stops at the first error:
+
+1. Backs up `dividend-data/records.json` next to it as `records.json.bak-<date>`. Old backups are not deleted.
+2. Gets the latest `main`: with `git pull` if the folder is a git clone, otherwise by downloading it from GitHub with `curl`, so the server does not need git.
+3. Copies the module into `modules/dividend-tracker/`.
+4. Rebuilds the sidecar if it is built from `server/Dockerfile`, and restarts it. yuvomi itself is not restarted.
+
+Reload the page in the browser afterwards.
+
+If your copy is from v0.7.0 or earlier, it does not have the script yet. Get the latest files once, then run the script:
+
+```bash
+curl -fsSL -o /tmp/dividend.tar.gz https://github.com/shota-hamamatsu/dividend_tracker_yuvomi/archive/refs/heads/main.tar.gz
+sudo tar -xzf /tmp/dividend.tar.gz -C dividend_tracker_yuvomi --strip-components=1
+```
+
+To upgrade by hand, update the sidecar and the module together, and back up `records.json` first.
+
+Data from older versions is migrated automatically when the sidecar starts. Once it is saved in the new format, older versions cannot read it.
