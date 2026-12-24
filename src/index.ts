@@ -5,8 +5,10 @@ import {
     type Currency,
     type CurrencyBreakdown,
     type DividendRecord,
+    type ListSort,
     type Payment,
     type RecordInput,
+    type SortKey,
     type YearlyTotal,
     CURRENCIES,
     MAX_PAYMENTS,
@@ -19,10 +21,11 @@ import {
     isValidRecord,
     isValidYearlyTotal,
     monthlyTotals,
+    nextSort,
     parseYear,
     perShareInputText,
     recordTotal,
-    sortForList,
+    sortRecords,
     usedCurrencies,
     validateInput,
     yearlyChart,
@@ -32,6 +35,16 @@ const ENDPOINT = '/api/extensions/dividend-tracker/records';
 const YEARLY_ENDPOINT = '/api/extensions/dividend-tracker/yearly-totals';
 const KEY_PREFIX = 'extensions.dividend-tracker.';
 const OWNER_COLORS = 8; // --dt-owner-1 to 8 in style.css
+const LIST_VISIBLE_ROWS = 10; // the list scrolls above this (height in style.css)
+
+/** Columns of the holdings list after the delete column. */
+const LIST_COLUMNS: readonly { sortKey: SortKey; label: string; className?: string }[] = [
+    { sortKey: 'owner', label: 'list.col_owner' },
+    { sortKey: 'ticker', label: 'list.col_ticker' },
+    { sortKey: 'shares', label: 'list.col_shares', className: 'dt-num' },
+    { sortKey: 'payDates', label: 'list.col_pay_dates' },
+    { sortKey: 'total', label: 'list.col_total', className: 'dt-num' },
+];
 
 type Params = Record<string, string | number>;
 
@@ -266,6 +279,7 @@ export async function render(
     let me: Me = { id: 0, isAdmin: false, canWrite: false };
     let csrfToken = '';
     let filter: number | null = null;
+    let sort: ListSort | null = null;
     let chartCurrency: Currency = 'JPY';
     let listError = '';
     let dialog: HTMLDialogElement | null = null;
@@ -377,19 +391,24 @@ export async function render(
             th.setAttribute('aria-label', tr('list.delete'));
             headRow.appendChild(th);
         }
-        for (const [key, className] of [
-            ['list.col_owner', undefined],
-            ['list.col_ticker', undefined],
-            ['list.col_shares', 'dt-num'],
-            ['list.col_pay_dates', undefined],
-            ['list.col_total', 'dt-num'],
-        ] as const) {
-            headRow.appendChild(el('th', className, tr(key)));
+        for (const { sortKey, label, className } of LIST_COLUMNS) {
+            const th = el('th', className);
+            th.scope = 'col';
+            if (sort?.key === sortKey) {
+                th.setAttribute('aria-sort', sort.descending ? 'descending' : 'ascending');
+            }
+            const sortButton = button(tr(label), 'sort', 'dt-sort');
+            sortButton.dataset['key'] = sortKey;
+            th.appendChild(sortButton);
+            headRow.appendChild(th);
         }
         table.appendChild(el('thead')).appendChild(headRow);
 
         const tbody = el('tbody');
-        for (const record of sortForList(visible)) {
+        const collator = new Intl.Collator(currentLocales().ui, { numeric: true });
+        const compareOwners = (a: number, b: number): number =>
+            collator.compare(memberName(a), memberName(b));
+        for (const record of sortRecords(visible, sort, compareOwners)) {
             const row = el('tr');
             const label = recordLabel(record);
             if (me.canWrite) {
@@ -422,7 +441,16 @@ export async function render(
             tbody.appendChild(row);
         }
         table.appendChild(tbody);
-        section.appendChild(table);
+        const wrap = el('div', 'dt-list-wrap');
+        if (visible.length > LIST_VISIBLE_ROWS) {
+            wrap.classList.add('dt-list-wrap--scroll');
+            // Focusable, so the list can be scrolled with the keyboard
+            wrap.tabIndex = 0;
+            wrap.setAttribute('role', 'region');
+            wrap.setAttribute('aria-label', tr('list.title'));
+        }
+        wrap.appendChild(table);
+        section.appendChild(wrap);
         return section;
     };
 
@@ -538,7 +566,12 @@ export async function render(
         return section;
     };
 
-    const draw = (): void => {
+    const listWrap = (): HTMLElement | null =>
+        container.querySelector<HTMLElement>('.dt-list-wrap');
+
+    /** Redraws everything. The list keeps its scroll position unless resetScroll is set. */
+    const draw = (resetScroll = false): void => {
+        const scrollTop = resetScroll ? 0 : (listWrap()?.scrollTop ?? 0);
         fmt = makeFormat();
         const visible = filterByOwner(records, filter);
         // Choices come from all records regardless of the holder filter (so filtering does not change them)
@@ -551,6 +584,15 @@ export async function render(
             buildMonthly(visible, choices),
             buildYearly(),
         );
+        const wrap = listWrap();
+        if (wrap) wrap.scrollTop = scrollTop;
+    };
+
+    const sortBy = (key: SortKey): void => {
+        sort = nextSort(sort, key);
+        draw(true);
+        // draw() replaced the pressed button, so move the focus to the new one
+        container.querySelector<HTMLElement>(`.dt-sort[data-key="${key}"]`)?.focus();
     };
 
     // ---- Dialog ----
@@ -858,7 +900,7 @@ export async function render(
             if (target.name !== 'filter') return;
             filter = target.value === '' ? null : Number(target.value);
             listError = '';
-            draw();
+            draw(true);
         },
         { signal },
     );
@@ -933,6 +975,9 @@ export async function render(
                 await load();
             } else if (action === 'add') {
                 openDialog(null);
+            } else if (action === 'sort' && actionEl instanceof HTMLElement) {
+                const column = LIST_COLUMNS.find((c) => c.sortKey === actionEl.dataset['key']);
+                if (column) sortBy(column.sortKey);
             } else if (action === 'cancel') {
                 dialog?.close();
             } else if (action === 'delete' && actionEl instanceof HTMLButtonElement) {

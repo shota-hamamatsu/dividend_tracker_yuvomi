@@ -527,6 +527,60 @@ export function sortForList(records: DividendRecord[]): DividendRecord[] {
     );
 }
 
+/** Columns of the holdings list that can be sorted. */
+export type SortKey = 'owner' | 'ticker' | 'shares' | 'payDates' | 'total';
+
+export interface ListSort {
+    key: SortKey;
+    descending: boolean;
+}
+
+/** The sort after a column heading is pressed: ascending, descending, then none (null). */
+export function nextSort(current: ListSort | null, key: SortKey): ListSort | null {
+    if (current?.key !== key) return { key, descending: false };
+    return current.descending ? null : { key, descending: true };
+}
+
+/** Compares pay dates (both ascending) from the first one; if one runs out, it comes first. */
+function comparePayDates(a: Payment[], b: Payment[]): number {
+    for (const [i, { payDate }] of a.entries()) {
+        const other = b[i];
+        if (!other) return 1;
+        const order = compareText(payDate, other.payDate);
+        if (order !== 0) return order;
+    }
+    return a.length - b.length;
+}
+
+/**
+ * Sorts by a column of the list. Equal rows stay in sortForList order in both directions.
+ * Totals in different currencies are not comparable, so rows are grouped by currency first
+ * (in currency order, also when descending).
+ */
+export function sortRecords(
+    records: DividendRecord[],
+    sort: ListSort | null,
+    compareOwners: (a: number, b: number) => number,
+): DividendRecord[] {
+    const base = sortForList(records);
+    if (sort === null) return base;
+    const compare: Record<SortKey, (a: DividendRecord, b: DividendRecord) => number> = {
+        owner: (a, b) => compareOwners(a.ownerId, b.ownerId),
+        ticker: (a, b) => compareText(a.ticker, b.ticker),
+        shares: (a, b) => a.shares - b.shares,
+        payDates: (a, b) => comparePayDates(a.payments, b.payments),
+        total: (a, b) => recordTotal(a) - recordTotal(b),
+    };
+    const direction = sort.descending ? -1 : 1;
+    return base.sort((a, b) => {
+        const byCurrency =
+            sort.key === 'total'
+                ? CURRENCIES.indexOf(a.currency) - CURRENCIES.indexOf(b.currency)
+                : 0;
+        return byCurrency || direction * compare[sort.key](a, b);
+    });
+}
+
 /** Splits a non-negative integer, read as a fixed-point number with `decimals` places, into whole and fraction strings. */
 function splitFixed(value: number, decimals: number): [string, string] {
     const digits = String(value).padStart(decimals + 1, '0');

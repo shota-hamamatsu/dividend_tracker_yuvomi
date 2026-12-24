@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     type DividendRecord,
+    type ListSort,
+    type SortKey,
     type YearlyTotal,
     CHART_YEARS,
     MAX_PAYMENTS,
@@ -22,6 +24,7 @@ import {
     migrateV4Record,
     migrateV4YearlyTotal,
     monthlyTotals,
+    nextSort,
     parsePerShare,
     parseRecords,
     parseShares,
@@ -30,6 +33,7 @@ import {
     perShareInputText,
     recordTotal,
     sortForList,
+    sortRecords,
     usedCurrencies,
     validateInput,
     yearlyChart,
@@ -532,6 +536,77 @@ test('sortForList orders by ticker, owner, id without mutating', () => {
         list.map((r) => r.id),
         ['c', 'b', 'z', 'a'],
     );
+});
+
+test('nextSort cycles ascending, descending, none and restarts on another column', () => {
+    const asc = nextSort(null, 'shares');
+    assert.deepEqual(asc, { key: 'shares', descending: false });
+    const desc = nextSort(asc, 'shares');
+    assert.deepEqual(desc, { key: 'shares', descending: true });
+    assert.equal(nextSort(desc, 'shares'), null);
+    assert.deepEqual(nextSort(asc, 'total'), { key: 'total', descending: false });
+    assert.deepEqual(nextSort(desc, 'total'), { key: 'total', descending: false });
+});
+
+/** Ids after sorting. Holders are compared in reverse id order, to show that compareOwners is used. */
+function sortedIds(list: DividendRecord[], sort: ListSort | null): string {
+    return sortRecords(list, sort, (a, b) => b - a)
+        .map((r) => r.id)
+        .join('');
+}
+
+test('sortRecords sorts by each column in both directions, ties in list order', () => {
+    // List order (ticker, owner, id) is a, b, c, d
+    const list = [
+        rec({ id: 'd', ticker: '9432', ownerId: 2, shares: 1000, payments: [pay('06-23')] }),
+        rec({
+            id: 'b',
+            ticker: '7203',
+            ownerId: 2,
+            shares: 100,
+            payments: [pay('03-31', 1000, 900), pay('09-30', 1000, 900)],
+        }),
+        rec({ id: 'c', ticker: '8058', ownerId: 1, shares: 20, payments: [pay('03-31')] }),
+        rec({
+            id: 'a',
+            ticker: '7203',
+            ownerId: 1,
+            shares: 100,
+            payments: [pay('03-31', 1000, 5000), pay('06-30', 1000, 5000)],
+        }),
+    ];
+    const cases: [SortKey, string, string][] = [
+        ['owner', 'bdac', 'acbd'],
+        ['ticker', 'abcd', 'dcab'],
+        ['shares', 'cabd', 'dabc'],
+        ['payDates', 'cabd', 'dbac'],
+        ['total', 'cdba', 'abcd'],
+    ];
+    for (const [key, ascending, descending] of cases) {
+        assert.equal(sortedIds(list, { key, descending: false }), ascending, `${key} ascending`);
+        assert.equal(sortedIds(list, { key, descending: true }), descending, `${key} descending`);
+    }
+    assert.equal(sortedIds(list, null), 'abcd');
+    assert.equal(list.map((r) => r.id).join(''), 'dbca');
+    assert.deepEqual(
+        sortRecords([], { key: 'total', descending: true }, () => 0),
+        [],
+    );
+});
+
+test('sortRecords keeps currencies apart when sorting by total', () => {
+    const total = (id: string, currency: DividendRecord['currency'], amount: number) =>
+        rec({ id, ticker: id, currency, payments: [pay('01-01', 1000, amount)] });
+    const list = [
+        total('a', 'USD', 5200),
+        total('b', 'JPY', 9500),
+        total('c', 'EUR', 1),
+        total('d', 'USD', 0),
+        total('e', 'JPY', 800),
+    ];
+    // JPY, USD, EUR in both directions; amounts are only compared within a currency
+    assert.equal(sortedIds(list, { key: 'total', descending: false }), 'ebdac');
+    assert.equal(sortedIds(list, { key: 'total', descending: true }), 'beadc');
 });
 
 test('perShareInputText', () => {

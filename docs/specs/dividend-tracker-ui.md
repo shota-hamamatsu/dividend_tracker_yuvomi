@@ -5,6 +5,7 @@ yuvomi のモジュールのエントリ。TypeScript（strict）。`enum` / `na
 型と計算は `./logic.ts`（`docs/specs/dividend-tracker-logic.md` v0.4）から import する。
 
 v0.8（銘柄ごとの通貨）の変更は `docs/specs/dividend-tracker-currency.md` に書く。
+一覧の列ソートは `docs/specs/dividend-tracker-list-sort.md`、10 件を超えたときの縦スクロールは `docs/specs/dividend-tracker-list-scroll.md` に書く（この仕様書と違うところはそちらを優先する）。
 
 v0.3 の変更点: 1 記録に受取日を複数持てる。記録の一覧を表示し、**追加・編集はダイアログ**で行う（一覧の行クリックで編集、「追加」ボタンで新規）。
 画面下部に置いていた追加フォームは廃止する。
@@ -131,7 +132,7 @@ export async function render(
 
 ## スタイル（`modules/dividend-tracker/style.css`）
 
-既存のトークンを使う（値はトークンが無い場合の保険）。追加するクラス: `.dt-heading`（h2・保有者フィルタ・ボタンを横並び。h2 とフィルタは左寄せ、ボタンは右端。狭い画面では折り返す）、`.dt-filter`（ラベルと select を横並び）、`.dt-total`（大きめの太字、`tabular-nums`）、`.dt-register`（ラベル・年の入力・確定ボタンを横並び、折り返し可。年の入力は幅 6rem 程度）、`.dt-payday`（月と日の select を横並び）、`.dt-list`（幅 100%、数値列は右寄せ・`tabular-nums`・折り返さない。保有者のセル `td.dt-owner` も折り返さない。「銘柄」「受取日」の列は折り返す。横スクロールは出さない。表を `div.dt-list-wrap` で包まない）、
+既存のトークンを使う（値はトークンが無い場合の保険）。追加するクラス: `.dt-heading`（h2・保有者フィルタ・ボタンを横並び。h2 とフィルタは左寄せ、ボタンは右端。狭い画面では折り返す）、`.dt-filter`（ラベルと select を横並び）、`.dt-total`（大きめの太字、`tabular-nums`）、`.dt-register`（ラベル・年の入力・確定ボタンを横並び、折り返し可。年の入力は幅 6rem 程度）、`.dt-payday`（月と日の select を横並び）、`.dt-list`（幅 100%、数値列は右寄せ・`tabular-nums`・折り返さない。保有者のセル `td.dt-owner` も折り返さない。「銘柄」「受取日」の列は折り返す。横スクロールは出さない）、
 `.dt-row--editable`（`cursor: pointer`、hover とフォーカスで背景色を薄く変える）、`.dt-dialog`（最大幅 32rem、背景 `--color-bg`、文字色 `--color-text-primary`）、`.dt-payments`、`.dt-payment`（日付・1株配当・削除を横並び）、`.dt-actions`（右寄せ）。
 入力欄（`input`・`select`）は枠線 1px（色は `--color-text-secondary` を 50% 透過）、角丸 `0.5rem`、内側の余白 `--space-2`（上下）・`--space-3`（左右）。
 ボタンは既存の `.dt-form button` と同じ見た目。「キャンセル」「削除」（受取日の行）「受取日を追加」は `.dt-button--secondary` を付け、塗りなし（枠線のみ）。一覧の削除ボタン `.dt-button--danger` は 32px 四方のアイコンボタン（枠線・塗りなしで × だけを表示。× は 1.75rem と大きめ、文字色 `--color-danger-ink`）。狭い画面（30rem 未満）では一覧のセルの左右の余白を詰め、見出しは折り返し可、本文の文字を 0.875rem にする。ダイアログの `.dt-form` は `grid-template-columns: repeat(2, minmax(0, 1fr))`、`.dt-field--wide`・受取日の枠・エラー・ボタン行は 2 列ぶち抜き。狭い画面（30rem 未満）では受取日の行を 2 段（受取日／1株配当と削除）にする。

@@ -150,7 +150,9 @@
  */
 .dt-list {
   width: 100%;
-  border-collapse: collapse;
+  /* not collapse: collapsed borders do not move with the sticky heading */
+  border-collapse: separate;
+  border-spacing: 0;
   color: var(--color-text-primary);
 }
 
@@ -180,6 +182,78 @@
   font-size: var(--type-caption, 0.8125rem);
   font-weight: var(--font-weight-medium, 500);
   color: var(--color-text-secondary);
+}
+
+/* Same row height with and without the delete button (32px + padding + border) */
+.dt-list td {
+  box-sizing: border-box;
+  height: var(--dt-row-height);
+}
+
+.dt-list-wrap {
+  --dt-row-height: 49px;
+}
+
+/* More than 10 records: about 10 rows and the heading, then scroll */
+.dt-list-wrap--scroll {
+  max-height: min(calc(10 * var(--dt-row-height) + 2.5rem), 70vh);
+  overflow-y: auto;
+  scroll-padding-top: 3rem; /* keep focused rows clear of the sticky heading */
+}
+
+.dt-list-wrap--scroll:focus-visible {
+  outline: 2px solid var(--color-btn-primary, #6c3aed);
+}
+
+.dt-list-wrap--scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-bg, #fff);
+}
+
+/* Column headings are buttons that look like plain heading text */
+.dt-sort {
+  padding: 0;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  hyphens: inherit;
+  overflow-wrap: inherit;
+  cursor: pointer;
+}
+
+.dt-sort:hover,
+.dt-list th[aria-sort] .dt-sort {
+  color: var(--color-text-primary);
+}
+
+.dt-sort:focus-visible {
+  outline: 2px solid var(--color-btn-primary, #6c3aed);
+  outline-offset: 2px;
+}
+
+/* The arrow is decoration; aria-sort tells screen readers the order */
+.dt-sort::after {
+  content: '↕';
+  content: '↕' / '';
+  margin-inline-start: 0.25em;
+  opacity: 0.45;
+}
+
+.dt-list th[aria-sort='ascending'] .dt-sort::after {
+  content: '↑';
+  content: '↑' / '';
+  opacity: 1;
+}
+
+.dt-list th[aria-sort='descending'] .dt-sort::after {
+  content: '↓';
+  content: '↓' / '';
+  opacity: 1;
 }
 
 .dt-list .dt-num {
@@ -515,6 +589,11 @@
 
   .dt-list td {
     font-size: 0.875rem;
+  }
+
+  /* The scroll box does not hide overflow: smaller text keeps long languages (es, el, fr) inside */
+  .dt-list-wrap--scroll td {
+    font-size: 0.8125rem;
   }
 
   .dt-list th {

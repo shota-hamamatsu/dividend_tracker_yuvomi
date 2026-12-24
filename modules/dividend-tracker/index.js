@@ -230,6 +230,47 @@ function usedCurrencies(records, totals) {
 function sortForList(records) {
 	return [...records].sort((a, b) => compareText(a.ticker, b.ticker) || a.ownerId - b.ownerId || compareText(a.id, b.id));
 }
+/** The sort after a column heading is pressed: ascending, descending, then none (null). */
+function nextSort(current, key) {
+	if (current?.key !== key) return {
+		key,
+		descending: false
+	};
+	return current.descending ? null : {
+		key,
+		descending: true
+	};
+}
+/** Compares pay dates (both ascending) from the first one; if one runs out, it comes first. */
+function comparePayDates(a, b) {
+	for (const [i, { payDate }] of a.entries()) {
+		const other = b[i];
+		if (!other) return 1;
+		const order = compareText(payDate, other.payDate);
+		if (order !== 0) return order;
+	}
+	return a.length - b.length;
+}
+/**
+* Sorts by a column of the list. Equal rows stay in sortForList order in both directions.
+* Totals in different currencies are not comparable, so rows are grouped by currency first
+* (in currency order, also when descending).
+*/
+function sortRecords(records, sort, compareOwners) {
+	const base = sortForList(records);
+	if (sort === null) return base;
+	const compare = {
+		owner: (a, b) => compareOwners(a.ownerId, b.ownerId),
+		ticker: (a, b) => compareText(a.ticker, b.ticker),
+		shares: (a, b) => a.shares - b.shares,
+		payDates: (a, b) => comparePayDates(a.payments, b.payments),
+		total: (a, b) => recordTotal(a) - recordTotal(b)
+	};
+	const direction = sort.descending ? -1 : 1;
+	return base.sort((a, b) => {
+		return (sort.key === "total" ? CURRENCIES.indexOf(a.currency) - CURRENCIES.indexOf(b.currency) : 0) || direction * compare[sort.key](a, b);
+	});
+}
 /** Splits a non-negative integer, read as a fixed-point number with `decimals` places, into whole and fraction strings. */
 function splitFixed(value, decimals) {
 	const digits = String(value).padStart(decimals + 1, "0");
@@ -260,6 +301,32 @@ var ENDPOINT = "/api/extensions/dividend-tracker/records";
 var YEARLY_ENDPOINT = "/api/extensions/dividend-tracker/yearly-totals";
 var KEY_PREFIX = "extensions.dividend-tracker.";
 var OWNER_COLORS = 8;
+var LIST_VISIBLE_ROWS = 10;
+/** Columns of the holdings list after the delete column. */
+var LIST_COLUMNS = [
+	{
+		sortKey: "owner",
+		label: "list.col_owner"
+	},
+	{
+		sortKey: "ticker",
+		label: "list.col_ticker"
+	},
+	{
+		sortKey: "shares",
+		label: "list.col_shares",
+		className: "dt-num"
+	},
+	{
+		sortKey: "payDates",
+		label: "list.col_pay_dates"
+	},
+	{
+		sortKey: "total",
+		label: "list.col_total",
+		className: "dt-num"
+	}
+];
 /** A module string (a key in locales/<locale>.json). */
 function tr(key, params) {
 	return i18n.t(KEY_PREFIX + key, params);
@@ -435,6 +502,7 @@ async function render(container, context) {
 	};
 	let csrfToken = "";
 	let filter = null;
+	let sort = null;
 	let chartCurrency = "JPY";
 	let listError = "";
 	let dialog = null;
@@ -518,16 +586,20 @@ async function render(container, context) {
 			th.setAttribute("aria-label", tr("list.delete"));
 			headRow.appendChild(th);
 		}
-		for (const [key, className] of [
-			["list.col_owner", void 0],
-			["list.col_ticker", void 0],
-			["list.col_shares", "dt-num"],
-			["list.col_pay_dates", void 0],
-			["list.col_total", "dt-num"]
-		]) headRow.appendChild(el("th", className, tr(key)));
+		for (const { sortKey, label, className } of LIST_COLUMNS) {
+			const th = el("th", className);
+			th.scope = "col";
+			if (sort?.key === sortKey) th.setAttribute("aria-sort", sort.descending ? "descending" : "ascending");
+			const sortButton = button(tr(label), "sort", "dt-sort");
+			sortButton.dataset["key"] = sortKey;
+			th.appendChild(sortButton);
+			headRow.appendChild(th);
+		}
 		table.appendChild(el("thead")).appendChild(headRow);
 		const tbody = el("tbody");
-		for (const record of sortForList(visible)) {
+		const collator = new Intl.Collator(currentLocales().ui, { numeric: true });
+		const compareOwners = (a, b) => collator.compare(memberName(a), memberName(b));
+		for (const record of sortRecords(visible, sort, compareOwners)) {
 			const row = el("tr");
 			const label = recordLabel(record);
 			if (me.canWrite) {
@@ -554,7 +626,15 @@ async function render(container, context) {
 			tbody.appendChild(row);
 		}
 		table.appendChild(tbody);
-		section.appendChild(table);
+		const wrap = el("div", "dt-list-wrap");
+		if (visible.length > LIST_VISIBLE_ROWS) {
+			wrap.classList.add("dt-list-wrap--scroll");
+			wrap.tabIndex = 0;
+			wrap.setAttribute("role", "region");
+			wrap.setAttribute("aria-label", tr("list.title"));
+		}
+		wrap.appendChild(table);
+		section.appendChild(wrap);
 		return section;
 	};
 	/** A bar chart stacked by holder colour, with tooltip and legend (shared by both charts). */
@@ -656,13 +736,23 @@ async function render(container, context) {
 		section.appendChild(buildBars(bars, tr("chart.yearly"), chartCurrency));
 		return section;
 	};
-	const draw = () => {
+	const listWrap = () => container.querySelector(".dt-list-wrap");
+	/** Redraws everything. The list keeps its scroll position unless resetScroll is set. */
+	const draw = (resetScroll = false) => {
+		const scrollTop = resetScroll ? 0 : listWrap()?.scrollTop ?? 0;
 		fmt = makeFormat();
 		const visible = filterByOwner(records, filter);
 		const choices = usedCurrencies(records, yearlyTotals);
 		const first = choices[0];
 		if (first !== void 0 && !choices.includes(chartCurrency)) chartCurrency = first;
 		shell(buildList(visible), buildTotals(visible), buildMonthly(visible, choices), buildYearly());
+		const wrap = listWrap();
+		if (wrap) wrap.scrollTop = scrollTop;
+	};
+	const sortBy = (key) => {
+		sort = nextSort(sort, key);
+		draw(true);
+		container.querySelector(`.dt-sort[data-key="${key}"]`)?.focus();
 	};
 	/** A month or day select (two-digit values, starting with an empty option). */
 	const dateSelect = (name, ariaKey, selected) => {
@@ -883,7 +973,7 @@ async function render(container, context) {
 		if (target.name !== "filter") return;
 		filter = target.value === "" ? null : Number(target.value);
 		listError = "";
-		draw();
+		draw(true);
 	}, { signal });
 	container.addEventListener("input", (e) => {
 		const target = e.target;
@@ -933,7 +1023,10 @@ async function render(container, context) {
 		const form = actionEl?.closest("form");
 		if (action === "reload") await load();
 		else if (action === "add") openDialog(null);
-		else if (action === "cancel") dialog?.close();
+		else if (action === "sort" && actionEl instanceof HTMLElement) {
+			const column = LIST_COLUMNS.find((c) => c.sortKey === actionEl.dataset["key"]);
+			if (column) sortBy(column.sortKey);
+		} else if (action === "cancel") dialog?.close();
 		else if (action === "delete" && actionEl instanceof HTMLButtonElement) await deleteRecord(actionEl);
 		else if (action === "register-year" && actionEl instanceof HTMLButtonElement) await registerYearlyTotal(actionEl);
 		else if (action === "add-payment" && form) {
