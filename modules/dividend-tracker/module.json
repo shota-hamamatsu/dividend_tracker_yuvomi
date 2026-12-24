@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "dividend-tracker",
   "name": "Dividend Tracker",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Record family dividends with holder and share count, and see yearly and monthly totals from the dividend per share on each pay date. Requires the sidecar service.",
   "entry": "index.js",
   "style": "style.css",

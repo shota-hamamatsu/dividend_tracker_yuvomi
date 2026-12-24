@@ -1,6 +1,6 @@
 {
     "name": "dividend-tracker-yuvomi",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "private": true,
     "type": "module",
     "description": "Dividend tracker module for yuvomi.cloud (TypeScript built to modules/dividend-tracker/index.js) and its sidecar (server/)",
